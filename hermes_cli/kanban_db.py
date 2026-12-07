@@ -1496,6 +1496,7 @@ def link_tasks(
     child_id: str,
     *,
     expected_child_run_id: Optional[int] = None,
+    allow_nested: bool = False,
 ) -> bool:
     """Link ``parent_id -> child_id``. Returns True when the link gated a
     ``ready`` child back to ``todo`` (the new parent is not yet terminal), so
@@ -1505,11 +1506,12 @@ def link_tasks(
     rather than record a dependency that did not constrain the active run. The
     owning worker may link its own active run for a subsequent dependency-block
     handoff by supplying its trusted ``expected_child_run_id``.
+    Set ``allow_nested`` to include this SQL-only link in an outer graph transaction.
     """
     if parent_id == child_id:
         raise ValueError("a task cannot depend on itself")
     gated = False
-    with write_txn(conn):
+    with write_txn(conn, allow_nested=allow_nested):
         missing = _missing_task_ids(conn, [parent_id, child_id])
         if missing:
             raise ValueError(f"unknown task(s): {', '.join(missing)}")

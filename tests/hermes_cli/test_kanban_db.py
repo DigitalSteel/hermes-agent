@@ -1379,6 +1379,37 @@ def test_link_tasks_emits_dependency_wait_when_demoting_ready_child(kanban_home)
         assert payload["parent"] == parent
 
 
+def test_link_tasks_can_join_an_outer_graph_transaction(kanban_home):
+    with kbc.connect_closing() as conn:
+        parent = kb.create_task(conn, title="existing prerequisite")
+        child = kb.create_task(conn, title="ready synthesis")
+        kb.recompute_ready(conn)
+
+        with pytest.raises(ValueError, match="abort graph"):
+            with kbc.write_txn(conn):
+                with pytest.raises(RuntimeError, match="already inside a transaction"):
+                    kb.link_tasks(conn, parent, child)
+                new_task = kb.create_task(conn, title="new prerequisite")
+                assert kb.link_tasks(conn, new_task, child, allow_nested=True)
+                assert kb.get_task(conn, child).status == "todo"
+                assert kb.parent_ids(conn, child) == [new_task]
+                raise ValueError("abort graph")
+
+        assert kb.get_task(conn, new_task) is None
+        assert kb.get_task(conn, child).status == "ready"
+        assert kb.parent_ids(conn, child) == []
+        assert "linked" not in [event.kind for event in kb.list_events(conn, child)]
+
+        with kbc.write_txn(conn):
+            new_task = kb.create_task(conn, title="new prerequisite")
+            assert kb.link_tasks(conn, new_task, child, allow_nested=True)
+
+    with kbc.connect_closing() as conn:
+        assert kb.get_task(conn, child).status == "todo"
+        assert kb.parent_ids(conn, child) == [new_task]
+        assert "linked" in [event.kind for event in kb.list_events(conn, child)]
+
+
 def test_link_tasks_rejects_unowned_running_child_without_recording_edge(kanban_home):
     """Regression for #113374: an unowned dependency cannot gate an active run."""
     with kbc.connect() as conn:
